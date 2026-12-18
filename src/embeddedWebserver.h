@@ -19,6 +19,8 @@
 
 #include "LittleFS.h"
 
+#include "utils/StateLock.h"
+
 inline AsyncWebServer server(80);
 inline AsyncEventSource events("/events");
 
@@ -165,6 +167,13 @@ inline void paramToJson(const String& name, const std::shared_ptr<Parameter>& pa
 inline String staticProcessor(const String& var) {
     // try replacing var for variables in ParameterRegistry
     if (var.startsWith("VAR_SHOW_")) {
+        // runs in the AsyncTCP task while a page is streamed, so guard the registry access
+        const StateLock lock(WEB_STATE_LOCK_TIMEOUT);
+
+        if (!lock.locked()) {
+            return String();
+        }
+
         return getValue(var.substring(9)); // cut off "VAR_SHOW_"
     }
 
@@ -173,6 +182,8 @@ inline String staticProcessor(const String& var) {
 
 inline void serverSetup() {
     server.on("/toggleSteam", HTTP_POST, [](AsyncWebServerRequest* request) {
+        WEB_LOCK_OR_503(request);
+
         if (!authenticate(request)) {
             return request->requestAuthentication();
         }
@@ -186,6 +197,8 @@ inline void serverSetup() {
     });
 
     server.on("/togglePid", HTTP_POST, [](AsyncWebServerRequest* request) {
+        WEB_LOCK_OR_503(request);
+
         if (!authenticate(request)) {
             return request->requestAuthentication();
         }
@@ -204,6 +217,8 @@ inline void serverSetup() {
     });
 
     server.on("/toggleBackflush", HTTP_POST, [](AsyncWebServerRequest* request) {
+        WEB_LOCK_OR_503(request);
+
         if (!authenticate(request)) {
             return request->requestAuthentication();
         }
@@ -216,6 +231,8 @@ inline void serverSetup() {
 
     if (config.get<bool>("hardware.sensors.scale.enabled")) {
         server.on("/toggleTareScale", HTTP_POST, [](AsyncWebServerRequest* request) {
+            WEB_LOCK_OR_503(request);
+
             if (!authenticate(request)) {
                 return request->requestAuthentication();
             }
@@ -228,6 +245,8 @@ inline void serverSetup() {
         });
 
         server.on("/toggleScaleCalibration", HTTP_POST, [](AsyncWebServerRequest* request) {
+            WEB_LOCK_OR_503(request);
+
             if (!authenticate(request)) {
                 return request->requestAuthentication();
             }
@@ -241,6 +260,8 @@ inline void serverSetup() {
     }
 
     server.on("/parameters", [](AsyncWebServerRequest* request) {
+        WEB_LOCK_OR_503(request);
+
         if (!request->client() || !request->client()->connected()) {
             return;
         }
@@ -364,7 +385,9 @@ inline void serverSetup() {
             }
 
             registry.forceSave();
-            writeSysParamsToMQTT(true);
+
+            // MQTT is not published from here: writeSysParamsToMQTT() keeps static iterators and
+            // PubSubClient is not thread-safe. loop() publishes the new values on its next MQTT interval.
 
             AsyncWebServerResponse* response = request->beginResponse(200, "text/plain", hasErrors ? "Partial Success" : "OK");
             response->addHeader("Connection", "close");
@@ -379,6 +402,8 @@ inline void serverSetup() {
     });
 
     server.on("/parameterHelp", HTTP_GET, [](AsyncWebServerRequest* request) {
+        WEB_LOCK_OR_503(request);
+
         JsonDocument doc;
         auto* p = request->getParam(0);
 
@@ -405,6 +430,8 @@ inline void serverSetup() {
     });
 
     server.on("/temperatures", HTTP_GET, [](AsyncWebServerRequest* request) {
+        WEB_LOCK_OR_503(request);
+
         AsyncResponseStream* response = request->beginResponseStream("application/json");
         response->print('{');
         response->print("\"currentTemp\":");
@@ -418,6 +445,8 @@ inline void serverSetup() {
     });
 
     server.on("/timeseries", HTTP_GET, [](AsyncWebServerRequest* request) {
+        WEB_LOCK_OR_503(request);
+
         AsyncResponseStream* response = request->beginResponseStream("application/json");
         response->addHeader("Connection", "close"); // Force connection close
 
@@ -460,6 +489,8 @@ inline void serverSetup() {
     });
 
     server.on("/wifireset", HTTP_POST, [](AsyncWebServerRequest* request) {
+        WEB_LOCK_OR_503(request);
+
         if (!authenticate(request)) {
             return request->requestAuthentication();
         }
@@ -476,6 +507,8 @@ inline void serverSetup() {
     });
 
     server.on("/download/config", HTTP_GET, [](AsyncWebServerRequest* request) {
+        WEB_LOCK_OR_503(request);
+
         if (!authenticate(request)) {
             return request->requestAuthentication();
         }
@@ -517,6 +550,8 @@ inline void serverSetup() {
             // This response will be set by the upload handler
         },
         [](AsyncWebServerRequest* request, const String& filename, const size_t index, const uint8_t* data, const size_t len, const bool final) {
+            WEB_LOCK_OR_503(request);
+
             if (!authenticate(request)) {
                 return request->requestAuthentication();
             }
@@ -561,6 +596,8 @@ inline void serverSetup() {
         });
 
     server.on("/restart", HTTP_POST, [](AsyncWebServerRequest* request) {
+        WEB_LOCK_OR_503(request);
+
         if (!authenticate(request)) {
             return request->requestAuthentication();
         }
@@ -576,6 +613,8 @@ inline void serverSetup() {
     });
 
     server.on("/factoryreset", HTTP_POST, [](AsyncWebServerRequest* request) {
+        WEB_LOCK_OR_503(request);
+
         if (!authenticate(request)) {
             return request->requestAuthentication();
         }
