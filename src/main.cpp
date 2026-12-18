@@ -23,6 +23,7 @@
 #include "ParameterRegistry.h"
 
 // Utilities
+#include "utils/StateLock.h"
 #include "utils/Timer.h"
 
 // Hardware classes
@@ -822,6 +823,15 @@ void wiFiSetup() {
     }
 
     if (wifiConnected) {
+        // WiFi modem sleep adds 100-300 ms latency to every packet, which makes the web UI sluggish.
+        // It must stay enabled when Bluetooth is in use (WiFi/BT coexistence requires it).
+        const bool bleScaleInUse = config.get<bool>("hardware.sensors.scale.enabled") && config.get<int>("hardware.sensors.scale.type") == 2;
+
+        if (!bleScaleInUse) {
+            WiFi.setSleep(false);
+            LOG(INFO, "WiFi power saving disabled");
+        }
+
         if (!config.save()) {
             LOG(ERROR, "Failed to save config to filesystem!");
         }
@@ -910,6 +920,10 @@ enum PowerOnBehaviour {
 extern const char sysVersion[] = STR(AUTO_VERSION);
 
 void setup() {
+    // Serialise shared state with the web server task (it starts during setup)
+    StateLock::init();
+    const StateLock setupLock;
+
     // Start serial console
     Serial.begin(115200);
 
@@ -1134,6 +1148,7 @@ void setup() {
             snprintf(topic_set, sizeof(topic_set), "%s%s/+/%s", mqtt_topic_prefix.c_str(), hostname.c_str(), "set");
             mqtt.setServer(mqtt_server_ip.c_str(), mqtt_server_port);
             mqtt.setCallback(mqtt_callback);
+            mqtt.setSocketTimeout(2); // connect() blocks the main loop; default is 15 s when the broker is unreachable
 
             checkMQTT();
 
@@ -1247,6 +1262,9 @@ void setup() {
 }
 
 void loop() {
+    // Web handlers wait for this lock, so they run between loop iterations, never in the middle of one
+    const StateLock loopLock;
+
     // Accept potential connections for remote logging
     Logger::update();
 
